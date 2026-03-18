@@ -53,6 +53,8 @@ public class SKCrafts extends JavaPlugin implements Listener, CommandExecutor {
 
     private final List<Integer> CAT_RECIPE_SLOTS = new ArrayList<>();
     private NamespacedKey recipeIdKey;
+    private final Map<UUID, String> awaitingChat = new HashMap<>();
+    private final Set<UUID> currentlyCrafting = new HashSet<>();
 
     @Override
     public void onEnable() {
@@ -63,9 +65,8 @@ public class SKCrafts extends JavaPlugin implements Listener, CommandExecutor {
         if (getCommand("crafts") != null) getCommand("crafts").setExecutor(this);
         loadAllRecipes();
 
-        for (int i = 10; i <= 43; i++) {
-            CAT_RECIPE_SLOTS.add(i);
-        }
+        CAT_RECIPE_SLOTS.clear();
+        CAT_RECIPE_SLOTS.addAll(CONTENT_SLOTS);
     }
 
     private String getMsg(String path) {
@@ -120,8 +121,11 @@ public class SKCrafts extends JavaPlugin implements Listener, CommandExecutor {
     private void openAdminMainGUI(Player player, int page) {
         Inventory inv = Bukkit.createInventory(null, 54, "§8SKCraft: Рецепты | Стр. " + (page + 1));
         ItemStack greenGlass = createItem(Material.GREEN_STAINED_GLASS_PANE, " ");
-        int[] greenSlots = {0, 1, 7, 8, 9, 17, 36, 44, 45, 46, 52, 53};
-        for (int slot : greenSlots) inv.setItem(slot, greenGlass);
+
+        int[] greenSlots = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 17, 18, 26, 27, 35, 36, 44, 45, 46, 47, 48, 50, 51, 52, 53};
+        for (int slot : greenSlots) {
+            if (slot < inv.getSize()) inv.setItem(slot, greenGlass);
+        }
 
         inv.setItem(49, createHead(PLUS_HEAD, "§aДобавить крафт"));
 
@@ -137,6 +141,8 @@ public class SKCrafts extends JavaPlugin implements Listener, CommandExecutor {
                 String displayName = getConfig().getString("recipes." + key + ".name", key);
                 int time = getConfig().getInt("recipes." + key + ".time", 3);
                 String category = getConfig().getString("recipes." + key + ".category", "Материалы");
+                int customSlot = getConfig().getInt("recipes." + key + ".slot", -1);
+                int customPage = getConfig().getInt("recipes." + key + ".page", 0);
 
                 ItemStack icon = createHead(RECIPE_HEAD, "§e" + displayName);
                 ItemMeta meta = icon.getItemMeta();
@@ -144,12 +150,15 @@ public class SKCrafts extends JavaPlugin implements Listener, CommandExecutor {
                     meta.setLore(Arrays.asList(
                             "§7ID: §f" + key,
                             "§7Категория: §f" + category,
-                            "§7Время крафта: §f" + time + " сек.",
+                            "§7Время: §f" + time + " сек.",
+                            "§7Слот в меню: §f" + (customSlot == -1 ? "Авто" : customSlot),
+                            "§7Страница в меню: §f" + (customPage + 1),
                             "",
                             "§eЛКМ §7- Изменить крафт",
                             "§eПКМ §7- Изменить название",
                             "§eShift + ЛКМ §7- Категория",
-                            "§eShift + ПКМ §7- Время крафта",
+                            "§bC (Middle Click) §7- Выбрать слот",
+                            "§bShift+C (Middle Click) §7- Выбрать страницу",
                             "§cQ §7- Удалить"
                     ));
                     meta.getPersistentDataContainer().set(recipeIdKey, PersistentDataType.STRING, key);
@@ -237,18 +246,21 @@ public class SKCrafts extends JavaPlugin implements Listener, CommandExecutor {
         Inventory inv = Bukkit.createInventory(null, 54, "§8Категория: " + categoryName + " | Стр. " + (page + 1));
 
         ItemStack greenGlass = createItem(Material.GREEN_STAINED_GLASS_PANE, " ");
-        int[] backgroundSlots = {0, 1, 7, 8, 9, 17, 36, 44, 45, 46, 52, 53};
+        int[] backgroundSlots = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 17, 18, 26, 27, 35, 36, 44, 45, 46, 47, 51, 52, 53};
         for (int slot : backgroundSlots) inv.setItem(slot, greenGlass);
 
         inv.setItem(48, createItem(Material.ARROW, "§eПредыдущая страница"));
         inv.setItem(49, createItem(Material.RED_DYE, "§cВернуться назад"));
         inv.setItem(50, createItem(Material.ARROW, "§eСледующая страница"));
 
-        List<ItemStack> categoryItems = new ArrayList<>();
         if (getConfig().getConfigurationSection("recipes") != null) {
             for (String key : getConfig().getConfigurationSection("recipes").getKeys(false)) {
                 String recipeCat = getConfig().getString("recipes." + key + ".category", "Материалы");
                 if (recipeCat.equalsIgnoreCase(ChatColor.stripColor(categoryName))) {
+
+                    int targetPage = getConfig().getInt("recipes." + key + ".page", 0);
+                    if (targetPage != page) continue;
+
                     ItemStack result = getConfig().getItemStack("recipes." + key + ".result");
                     if (result != null) {
                         ItemStack displayItem = result.clone();
@@ -258,20 +270,23 @@ public class SKCrafts extends JavaPlugin implements Listener, CommandExecutor {
                             meta.setLore(Collections.singletonList("§aНажмите, если хотите увидеть крафт"));
                             displayItem.setItemMeta(meta);
                         }
-                        categoryItems.add(displayItem);
+
+                        int customSlot = getConfig().getInt("recipes." + key + ".slot", -1);
+                        if (customSlot != -1 && customSlot < 54) {
+                            inv.setItem(customSlot, displayItem);
+                        } else {
+                            // Авто-заполнение в свободные слоты CONTENT_SLOTS
+                            for (int contentSlot : CONTENT_SLOTS) {
+                                if (inv.getItem(contentSlot) == null) {
+                                    inv.setItem(contentSlot, displayItem);
+                                    break;
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
-
-        int itemsPerPage = CAT_RECIPE_SLOTS.size();
-        int start = page * itemsPerPage;
-        int end = Math.min(start + itemsPerPage, categoryItems.size());
-
-        for (int i = start; i < end; i++) {
-            inv.setItem(CAT_RECIPE_SLOTS.get(i - start), categoryItems.get(i));
-        }
-
         player.openInventory(inv);
     }
 
@@ -283,9 +298,6 @@ public class SKCrafts extends JavaPlugin implements Listener, CommandExecutor {
         inv.setItem(RESULT_SLOT, getConfig().getItemStack(path + ".result"));
         player.openInventory(inv);
     }
-
-    private final Map<UUID, String> awaitingChat = new HashMap<>();
-    private final Set<UUID> currentlyCrafting = new HashSet<>();
 
     @EventHandler
     public void onInventoryClick(InventoryClickEvent event) {
@@ -310,6 +322,17 @@ public class SKCrafts extends JavaPlugin implements Listener, CommandExecutor {
                 else if (event.getClick() == ClickType.RIGHT) { player.closeInventory(); awaitingChat.put(player.getUniqueId(), "RENAME_" + recipeId); player.sendMessage(getMsg("enter_display_name")); }
                 else if (event.getClick() == ClickType.SHIFT_LEFT) openSelectCategoryGUI(player, recipeId);
                 else if (event.getClick() == ClickType.SHIFT_RIGHT) { player.closeInventory(); awaitingChat.put(player.getUniqueId(), "TIME_" + recipeId); player.sendMessage(getMsg("enter_time")); }
+                else if (event.getClick() == ClickType.MIDDLE) {
+                    player.closeInventory();
+                    awaitingChat.put(player.getUniqueId(), "SLOT_" + recipeId);
+                    player.sendMessage("§b[SKCraft] §fВведите номер слота (0-53) для этого рецепта:");
+                }
+                else if (event.getClick() == ClickType.SHIFT_LEFT && event.getClick().isCreativeAction() || event.getClick() == ClickType.SWAP_OFFHAND) {
+                    // Используем Swap Offhand (F) или Shift+Middle как аналог Shift+C
+                    player.closeInventory();
+                    awaitingChat.put(player.getUniqueId(), "PAGE_" + recipeId);
+                    player.sendMessage("§b[SKCraft] §fВведите номер страницы (от 1):");
+                }
                 else if (event.getClick() == ClickType.DROP) {
                     getConfig().set("recipes." + recipeId, null);
                     saveConfig();
@@ -353,7 +376,7 @@ public class SKCrafts extends JavaPlugin implements Listener, CommandExecutor {
             if (slot == 49) { openCategoriesGUI(player); return; }
             if (slot == 50) { openCategoryRecipesGUI(player, rawCategory, page + 1); return; }
 
-            if (event.getCurrentItem() != null && CAT_RECIPE_SLOTS.contains(slot)) {
+            if (event.getCurrentItem() != null) {
                 ItemMeta meta = event.getCurrentItem().getItemMeta();
                 if (meta != null) {
                     String recipeId = meta.getPersistentDataContainer().get(recipeIdKey, PersistentDataType.STRING);
@@ -392,6 +415,25 @@ public class SKCrafts extends JavaPlugin implements Listener, CommandExecutor {
                     getConfig().set("recipes." + id + ".time", time);
                     saveConfig();
                     player.sendMessage(getMsg("time_set").replace("%time%", String.valueOf(time)));
+                } catch (NumberFormatException e) { player.sendMessage("§cОшибка! Введите число."); }
+                openAdminMainGUI(player, 0);
+            } else if (action.startsWith("SLOT_")) {
+                String id = action.substring(5);
+                try {
+                    int targetSlot = Integer.parseInt(message);
+                    getConfig().set("recipes." + id + ".slot", targetSlot);
+                    saveConfig();
+                    player.sendMessage("§a[SKCraft] Слот для " + id + " установлен на " + targetSlot);
+                } catch (NumberFormatException e) { player.sendMessage("§cОшибка! Введите число."); }
+                openAdminMainGUI(player, 0);
+            } else if (action.startsWith("PAGE_")) {
+                String id = action.substring(5);
+                try {
+                    int targetPage = Integer.parseInt(message) - 1;
+                    if (targetPage < 0) targetPage = 0;
+                    getConfig().set("recipes." + id + ".page", targetPage);
+                    saveConfig();
+                    player.sendMessage("§a[SKCraft] Страница для " + id + " установлена на " + (targetPage + 1));
                 } catch (NumberFormatException e) { player.sendMessage("§cОшибка! Введите число."); }
                 openAdminMainGUI(player, 0);
             }
